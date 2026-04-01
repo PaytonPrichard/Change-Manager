@@ -45,7 +45,10 @@ export async function updateSession(request: NextRequest) {
 
   // Protected routes: everything under /(dashboard) resolves to
   // paths like /, /projects/*, /settings, etc.
-  const isAuthRoute = pathname.startsWith("/login") || pathname.startsWith("/signup");
+  const isAuthRoute =
+    pathname.startsWith("/login") ||
+    pathname.startsWith("/signup") ||
+    pathname.startsWith("/auth/callback");
   const isLandingPage = pathname === "/";
   const isPublicAsset =
     pathname.startsWith("/_next") ||
@@ -58,10 +61,10 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  // If the user is logged in and hits an auth page, send them home.
+  // If the user is logged in and hits an auth page, send them to projects.
   if (user && isAuthRoute) {
     const url = request.nextUrl.clone();
-    url.pathname = "/";
+    url.pathname = "/projects";
     return NextResponse.redirect(url);
   }
 
