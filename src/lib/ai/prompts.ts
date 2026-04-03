@@ -2,6 +2,8 @@ import type {
   Project,
   ChangeDimension,
   OrgRole,
+  PersonaImpact,
+  Communication,
   CommType,
   Tone,
 } from "@/types";
@@ -21,6 +23,14 @@ export interface PromptOverrides {
   industry_context?: string;
   methodology_preferences?: string;
 }
+
+// TODO: Inject user AI preferences (tone, detail_level, methodology)
+// from profiles.ai_preferences into prompt builders. Each builder
+// should accept an optional userPreferences param and adjust:
+// - tone → append tone instruction to system prompt
+// - detail_level → adjust output length guidance in instructions
+// - methodology → inject methodology framing into <methodology> XML section
+// Fetch preferences via: supabase.from("profiles").select("ai_preferences").eq("id", userId)
 
 function applySystemOverride(system: string, overrides?: PromptOverrides): string {
   if (!overrides?.additional_system_context) return system;
@@ -372,4 +382,105 @@ function getCommTypeInstructions(commType: CommType): string {
 - Call out key milestones that affect daily work
 - End with "what to do right now" — a single concrete action`;
   }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Playbook Generation
+// ---------------------------------------------------------------------------
+
+export function buildPlaybookPrompt(
+  project: Project,
+  roles: OrgRole[],
+  impacts: PersonaImpact[],
+  existingCommunications: Communication[],
+  overrides?: PromptOverrides
+): PromptPair {
+  const system = applySystemOverride(
+    `You are a senior change management practitioner building an execution playbook for a transformation. You think in concrete actions, not abstract strategies. Every item answers: who does what, by when, for whom, and what does success look like.
+
+You structure work into three phases:
+- Pre-change: building awareness, preparing leaders, identifying risks
+- Transition: executing the change, training, supporting adoption
+- Post go-live: reinforcing new behaviors, measuring adoption, closing gaps
+
+You sequence actions so that leadership alignment happens before broad communication, training happens before go-live, and reinforcement continues after. High-resistance groups get more engagement actions earlier in the timeline.`,
+    overrides
+  );
+
+  // Build concise role summaries from impacts + metadata
+  const roleSummaries = roles.map((role) => {
+    const impact = impacts.find((i) => i.role_id === role.id);
+    const meta = (role.metadata ?? {}) as Record<string, unknown>;
+    return {
+      title: role.title,
+      department: role.department,
+      level: role.level,
+      headcount: role.headcount,
+      impact_level: impact?.impact_level ?? (meta.impact_level as string) ?? "unknown",
+      resistance_likelihood: impact?.resistance_likelihood ?? (meta.resistance_likelihood as string) ?? "unknown",
+      resistance_type: (meta.resistance_type as string) ?? "",
+    };
+  });
+
+  const commsXml = existingCommunications.length > 0
+    ? `\n<existing_communications>\n${existingCommunications
+        .map((c) => `  <comm id="${c.id}" type="${c.comm_type}" audience="${c.target_audience}" tone="${c.tone}">${c.subject}</comm>`)
+        .join("\n")}\n</existing_communications>`
+    : "";
+
+  const overrideSections = buildOverrideSections(overrides);
+
+  const user = `<project_context>
+  <name>${project.name}</name>
+  <description>${project.description}</description>
+  <change_type>${project.change_type}</change_type>
+  <strategic_rationale>${project.strategic_rationale}</strategic_rationale>
+  <timeline_start>${project.timeline_start || "Not specified"}</timeline_start>
+  <timeline_end>${project.timeline_end || "Not specified"}</timeline_end>
+</project_context>
+
+<roles>
+${roleSummaries
+  .map(
+    (r) => `  <role title="${r.title}" department="${r.department}" level="${r.level}" headcount="${r.headcount}" impact="${r.impact_level}" resistance="${r.resistance_likelihood}" resistance_type="${r.resistance_type}" />`
+  )
+  .join("\n")}
+</roles>
+${commsXml}${overrideSections}
+
+<instructions>
+Generate a change management playbook with three phases and concrete actions.
+
+Return ONLY valid JSON with no markdown fences, no preamble, no explanation outside the JSON object.
+
+Required JSON structure:
+{
+  "phases": [
+    {
+      "phase_type": "pre_change|transition|post_go_live",
+      "name": "descriptive phase name",
+      "description": "2-3 sentences describing this phase's objectives",
+      "start_date": "YYYY-MM-DD (derive from project timeline: ~30% pre-change, ~50% transition, ~20% post go-live)",
+      "end_date": "YYYY-MM-DD"
+    }
+  ],
+  "actions": [
+    {
+      "phase_type": "pre_change|transition|post_go_live (links to parent phase)",
+      "action_type": "communication|training|engagement|manager_action|milestone_check",
+      "title": "specific action title",
+      "description": "2-3 sentences: what to do, expected outcome, success criteria",
+      "target_audience": "specific role title from the roles list, or 'All employees'",
+      "owner": "Change Lead|HR Business Partner|Department Manager|Executive Sponsor|Training Lead",
+      "due_date": "YYYY-MM-DD",
+      "priority": "critical|important|nice_to_have",
+      "linked_existing_comm_id": "uuid of an existing communication if one matches, or null"
+    }
+  ]
+}
+
+Generate 8-12 actions per phase (24-36 total). Every action must reference specific roles from the project, not generic "stakeholders." High-resistance roles should have more engagement actions earlier. Sequence: leadership alignment → manager preparation → broad communication → training → go-live support → reinforcement.
+</instructions>`;
+
+  return { system, user };
 }

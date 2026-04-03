@@ -244,8 +244,77 @@ function CsvUploadTab() {
 
 function ManualEntryTab() {
   const { roles, addRole } = useProjectStore();
+  const changeType = useProjectStore((s) => s.step1.changeType);
+  const projectDesc = useProjectStore((s) => s.step1.description);
 
-  function handleAdd() {
+  // AI role parsing
+  const [nlInput, setNlInput] = useState("");
+  const [parsing, setParsing] = useState(false);
+  const [parseError, setParseError] = useState<string | null>(null);
+
+  // Headcount distribution
+  const [totalOrgSize, setTotalOrgSize] = useState("");
+  const [distributing, setDistributing] = useState(false);
+  const [distributeError, setDistributeError] = useState<string | null>(null);
+
+  const addedTitles = new Set(roles.map((r) => r.title.toLowerCase()));
+  const hasBlankHeadcount = roles.some(
+    (r) => !r.headcount || r.headcount <= 1
+  );
+
+  async function handleParseRoles() {
+    if (!nlInput.trim()) return;
+    setParsing(true);
+    setParseError(null);
+
+    try {
+      const res = await fetch("/api/ai/parse-roles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          description: nlInput,
+          projectContext: projectDesc,
+        }),
+      });
+
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.error ?? "Failed to parse roles");
+      }
+
+      const { roles: parsed } = await res.json();
+      for (const role of parsed as { title: string; department: string; level: string; headcount: number; estimated?: boolean }[]) {
+        addRole({
+          title: role.title,
+          department: role.department,
+          level: (role.level as OrgLevel) || "middle",
+          headcount: role.headcount || 1,
+          current_tools: [],
+          current_processes: "",
+          metadata: role.estimated ? { headcount_estimated: true } : {},
+        });
+      }
+      setNlInput("");
+    } catch (err) {
+      setParseError(err instanceof Error ? err.message : "Failed");
+    } finally {
+      setParsing(false);
+    }
+  }
+
+  function handleAddChip(chip: RoleChip) {
+    addRole({
+      title: chip.title,
+      department: chip.department,
+      level: chip.level,
+      headcount: 0,
+      current_tools: [],
+      current_processes: "",
+      metadata: {},
+    });
+  }
+
+  function handleAddBlank() {
     addRole({
       title: "",
       department: "",
@@ -257,16 +326,191 @@ function ManualEntryTab() {
     });
   }
 
+  async function handleDistribute() {
+    const total = parseInt(totalOrgSize, 10);
+    if (!total || total < 1 || roles.length === 0) return;
+
+    setDistributing(true);
+    try {
+      const res = await fetch("/api/ai/parse-roles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          description: "distribute headcount",
+          mode: "distribute",
+          totalHeadcount: total,
+          roleTitles: roles.map((r) => r.title || "Unknown role"),
+        }),
+      });
+
+      if (!res.ok) throw new Error("Distribution failed");
+
+      const { distribution } = await res.json();
+      const store = useProjectStore.getState();
+      for (let i = 0; i < roles.length && i < (distribution as { headcount: number }[]).length; i++) {
+        store.updateRole(i, {
+          headcount: (distribution as { headcount: number }[])[i].headcount,
+        });
+      }
+      setTotalOrgSize("");
+    } catch (err) {
+      setDistributeError(err instanceof Error ? err.message : "Distribution failed. Try again.");
+    } finally {
+      setDistributing(false);
+    }
+  }
+
+  const chips = ROLE_TEMPLATES[changeType] ?? ROLE_TEMPLATES.mixed;
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
+      {/* 1. AI role parsing */}
+      <div>
+        <label className="mb-1.5 block text-sm font-medium text-bone-100">
+          Describe who&apos;s affected
+        </label>
+        <div className="flex gap-2">
+          <input
+            value={nlInput}
+            onChange={(e) => setNlInput(e.target.value)}
+            placeholder="e.g., finance teams across 12 offices, about 85 analysts and 12 directors, plus IT support staff"
+            className="flex-1 rounded border border-navy-700 bg-navy-800 px-3 py-2 text-sm text-bone-50 placeholder:text-bone-200/40 focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={handleParseRoles}
+            disabled={parsing || !nlInput.trim()}
+            className="shrink-0"
+          >
+            {parsing ? "Parsing..." : "Generate roles"}
+          </Button>
+        </div>
+        {parseError && (
+          <p className="mt-1 text-xs text-red-500">{parseError}</p>
+        )}
+      </div>
+
+      {/* 2. Role template chips */}
+      <div>
+        <p className="mb-2 text-xs text-bone-200/60">
+          Common roles for {changeType} transformations:
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {chips.map((chip) => {
+            const added = addedTitles.has(chip.title.toLowerCase());
+            return (
+              <button
+                key={chip.title}
+                type="button"
+                onClick={() => !added && handleAddChip(chip)}
+                disabled={added}
+                className={`rounded border px-3 py-1 text-xs transition-colors ${
+                  added
+                    ? "border-green-500/30 bg-green-500/10 text-green-500"
+                    : "border-navy-700 text-bone-200 hover:border-amber-500 hover:text-amber-500"
+                }`}
+              >
+                {added ? "✓ " : "+ "}
+                {chip.title}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Roles table */}
       {roles.length > 0 && <RolesTable />}
 
-      <Button variant="secondary" size="sm" onClick={handleAdd}>
-        + Add role
+      <Button variant="secondary" size="sm" onClick={handleAddBlank}>
+        + Add role manually
       </Button>
+
+      {/* 3. Headcount distributor */}
+      {roles.length > 0 && hasBlankHeadcount && (
+        <div className="rounded border border-navy-700 bg-navy-800/50 px-4 py-3">
+          <p className="text-xs text-bone-200">
+            Some roles have no headcount. Enter your total org size and Shift will distribute.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <input
+              type="number"
+              min={1}
+              value={totalOrgSize}
+              onChange={(e) => setTotalOrgSize(e.target.value)}
+              placeholder="Total people in scope"
+              className="w-48 rounded border border-navy-700 bg-navy-800 px-3 py-1.5 text-sm text-bone-50 placeholder:text-bone-200/40 focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleDistribute}
+              disabled={distributing || !totalOrgSize}
+            >
+              {distributing ? "Distributing..." : "Distribute"}
+            </Button>
+          </div>
+          {distributeError && (
+            <p className="mt-1 text-xs text-red-500">{distributeError}</p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Role template chips by change type
+// ---------------------------------------------------------------------------
+
+interface RoleChip {
+  title: string;
+  department: string;
+  level: OrgLevel;
+}
+
+const ROLE_TEMPLATES: Record<string, RoleChip[]> = {
+  technology: [
+    { title: "IT Director", department: "IT", level: "senior" },
+    { title: "IT Support Specialist", department: "IT", level: "frontline" },
+    { title: "System Administrator", department: "IT", level: "middle" },
+    { title: "Business Analyst", department: "IT", level: "middle" },
+    { title: "Project Manager", department: "PMO", level: "middle" },
+    { title: "Training Coordinator", department: "HR", level: "middle" },
+    { title: "Data Migration Lead", department: "IT", level: "senior" },
+    { title: "End User Representative", department: "Operations", level: "frontline" },
+  ],
+  structure: [
+    { title: "Division Head", department: "Leadership", level: "executive" },
+    { title: "Department Manager", department: "Operations", level: "senior" },
+    { title: "Team Lead", department: "Operations", level: "middle" },
+    { title: "HR Business Partner", department: "Human Resources", level: "middle" },
+    { title: "Affected Staff", department: "Various", level: "frontline" },
+    { title: "Executive Sponsor", department: "Leadership", level: "executive" },
+    { title: "Communications Lead", department: "Corporate Comms", level: "middle" },
+    { title: "Change Manager", department: "PMO", level: "senior" },
+  ],
+  process: [
+    { title: "Process Owner", department: "Operations", level: "senior" },
+    { title: "Frontline Staff", department: "Operations", level: "frontline" },
+    { title: "Quality Manager", department: "Quality", level: "middle" },
+    { title: "Operations Manager", department: "Operations", level: "senior" },
+    { title: "Compliance Officer", department: "Legal", level: "middle" },
+    { title: "Training Lead", department: "HR", level: "middle" },
+    { title: "Department Head", department: "Operations", level: "senior" },
+    { title: "Systems Analyst", department: "IT", level: "middle" },
+  ],
+  mixed: [
+    { title: "Executive Sponsor", department: "Leadership", level: "executive" },
+    { title: "Department Head", department: "Operations", level: "senior" },
+    { title: "IT Director", department: "IT", level: "senior" },
+    { title: "HR Business Partner", department: "Human Resources", level: "middle" },
+    { title: "Process Owner", department: "Operations", level: "senior" },
+    { title: "Frontline Staff", department: "Operations", level: "frontline" },
+    { title: "Project Manager", department: "PMO", level: "middle" },
+    { title: "Training Coordinator", department: "HR", level: "middle" },
+  ],
+};
 
 // ---------------------------------------------------------------------------
 // Shared editable roles table

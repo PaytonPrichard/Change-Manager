@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -124,9 +125,17 @@ export function ProjectSettings({ project }: Props) {
           />
         </div>
 
-        <Button onClick={handleSave} disabled={saving || !name.trim()}>
-          {saving ? "Saving..." : "Save changes"}
-        </Button>
+        <div className="flex items-center gap-3">
+          <Button onClick={handleSave} disabled={saving || !name.trim()}>
+            {saving ? "Saving..." : "Save changes"}
+          </Button>
+          <Link
+            href={`/projects/${project.id}/edit`}
+            className="text-sm font-medium text-amber-500 hover:text-amber-600"
+          >
+            Edit in wizard
+          </Link>
+        </div>
       </div>
 
       {/* Danger zone */}

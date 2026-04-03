@@ -6,6 +6,7 @@ import {
   buildRoleMappingPrompt,
   buildImpactGenerationPrompt,
   buildCommsGenerationPrompt,
+  buildPlaybookPrompt,
   type PromptOverrides,
 } from "./prompts";
 import {
@@ -14,12 +15,16 @@ import {
   parseImpactGeneration,
   parseCommsGeneration,
 } from "./parsers";
-import type { Project, OrgRole, ChangeDimension, CommType, Tone } from "@/types";
+import {
+  playbookGenerationResponseSchema,
+} from "@/lib/validations";
+import type { Project, OrgRole, ChangeDimension, PersonaImpact, Communication, CommType, Tone, PlaybookPhase, PlaybookAction } from "@/types";
 import type {
   ChangeAnalysisResponse,
   RoleMappingEntry,
   ImpactGenerationResponse,
   CommsGenerationResponse,
+  PlaybookGenerationResponse,
 } from "@/types/ai";
 
 // ---------------------------------------------------------------------------
@@ -390,6 +395,184 @@ export async function generateCommunication(
   }
 
   return { ...result, id: comm.id };
+}
+
+// ---------------------------------------------------------------------------
+// generatePlaybook — creates a phased action plan
+// ---------------------------------------------------------------------------
+
+export interface GeneratePlaybookResult {
+  phases: PlaybookPhase[];
+  actions: PlaybookAction[];
+}
+
+export async function generatePlaybook(
+  projectId: string
+): Promise<GeneratePlaybookResult> {
+  const supabase = await createClient();
+
+  // Fetch project
+  const { data: project, error: projectErr } = await supabase
+    .from("projects")
+    .select("*")
+    .eq("id", projectId)
+    .single();
+
+  if (projectErr || !project) {
+    throw new Error(`Project not found: ${projectErr?.message}`);
+  }
+
+  // Fetch roles
+  const { data: roles } = await supabase
+    .from("org_roles")
+    .select("*")
+    .eq("project_id", projectId);
+
+  if (!roles || roles.length === 0) {
+    throw new Error("No roles found for this project");
+  }
+
+  // Fetch impacts — required for playbook
+  const { data: impacts } = await supabase
+    .from("persona_impacts")
+    .select("*")
+    .eq("project_id", projectId);
+
+  if (!impacts || impacts.length === 0) {
+    throw new Error("Run analysis before generating playbook");
+  }
+
+  // Fetch existing communications
+  const { data: comms } = await supabase
+    .from("communications")
+    .select("*")
+    .eq("project_id", projectId);
+
+  const typedProject = project as Project;
+  const typedRoles = roles as OrgRole[];
+  const typedImpacts = impacts as PersonaImpact[];
+  const typedComms = (comms ?? []) as Communication[];
+
+  // Fetch overrides
+  const overrides = await fetchPromptOverrides(supabase, projectId);
+
+  // Generate playbook
+  const prompt = buildPlaybookPrompt(
+    typedProject,
+    typedRoles,
+    typedImpacts,
+    typedComms,
+    overrides
+  );
+
+  const claudeRes = await callClaude(prompt.system, prompt.user);
+
+  // Parse and validate
+  let parsed: PlaybookGenerationResponse;
+  try {
+    const raw = JSON.parse(claudeRes.content.trim());
+    const result = playbookGenerationResponseSchema.safeParse(raw);
+    if (!result.success) {
+      throw new Error(`Playbook validation failed: ${result.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+    }
+    parsed = result.data;
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      // Try extracting from markdown fences
+      const match = claudeRes.content.match(/```(?:json)?\s*\n?([\s\S]*?)\n?\s*```/);
+      if (match) {
+        const raw = JSON.parse(match[1].trim());
+        const result = playbookGenerationResponseSchema.safeParse(raw);
+        if (!result.success) throw new Error("Playbook validation failed");
+        parsed = result.data;
+      } else {
+        throw new Error("Failed to parse playbook response");
+      }
+    } else {
+      throw err;
+    }
+  }
+
+  // Delete any existing playbook for this project (regeneration replaces)
+  // Phases cascade-delete actions via ON DELETE CASCADE
+  await supabase.from("playbook_phases").delete().eq("project_id", projectId);
+
+  // Insert phases
+  const phaseIdMap = new Map<string, string>();
+
+  for (let i = 0; i < parsed.phases.length; i++) {
+    const phase = parsed.phases[i];
+    const { data: inserted, error: phaseErr } = await supabase
+      .from("playbook_phases")
+      .insert({
+        project_id: projectId,
+        phase_type: phase.phase_type,
+        name: phase.name,
+        description: phase.description,
+        start_date: phase.start_date || null,
+        end_date: phase.end_date || null,
+        sort_order: i + 1,
+      })
+      .select("*")
+      .single();
+
+    if (phaseErr || !inserted) {
+      throw new Error(`Failed to insert phase: ${phaseErr?.message}`);
+    }
+
+    phaseIdMap.set(phase.phase_type, inserted.id);
+  }
+
+  // Insert actions
+  const insertedActions: PlaybookAction[] = [];
+
+  for (const action of parsed.actions) {
+    const phaseId = phaseIdMap.get(action.phase_type);
+    if (!phaseId) continue;
+
+    // Validate linked_existing_comm_id if provided
+    let linkedCommId: string | null = null;
+    if (action.linked_existing_comm_id) {
+      const validComm = typedComms.find((c) => c.id === action.linked_existing_comm_id);
+      if (validComm) linkedCommId = validComm.id;
+    }
+
+    const { data: inserted, error: actionErr } = await supabase
+      .from("playbook_actions")
+      .insert({
+        phase_id: phaseId,
+        project_id: projectId,
+        action_type: action.action_type,
+        title: action.title,
+        description: action.description,
+        target_audience: action.target_audience,
+        owner: action.owner,
+        due_date: action.due_date || null,
+        priority: action.priority,
+        linked_communication_id: linkedCommId,
+        ai_generated: true,
+      })
+      .select("*")
+      .single();
+
+    if (actionErr || !inserted) {
+      console.error(`[ai] Failed to insert playbook action "${action.title}":`, actionErr?.message);
+      continue;
+    }
+    insertedActions.push(inserted as PlaybookAction);
+  }
+
+  // Fetch final phases
+  const { data: finalPhases } = await supabase
+    .from("playbook_phases")
+    .select("*")
+    .eq("project_id", projectId)
+    .order("sort_order");
+
+  return {
+    phases: (finalPhases ?? []) as PlaybookPhase[],
+    actions: insertedActions,
+  };
 }
 
 // ---------------------------------------------------------------------------

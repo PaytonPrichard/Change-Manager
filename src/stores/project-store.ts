@@ -25,6 +25,17 @@ export interface TemplateData {
   };
 }
 
+// --- Edit mode params ---
+
+export interface LoadForEditParams {
+  projectId: string;
+  step1: Step1Data;
+  step2: Step2Data;
+  roles: CreateOrgRole[];
+  changeDimensions: CreateChangeDimension[];
+  hasExistingAnalysis: boolean;
+}
+
 // --- Step data types ---
 
 export interface Step1Data {
@@ -59,6 +70,13 @@ interface ProjectWizardState {
   // Template tracking
   templateId: string | null;
 
+  // Edit mode
+  editProjectId: string | null;
+  hasExistingAnalysis: boolean;
+
+  // Auto-save
+  isDirty: boolean;
+
   // Actions
   setStep: (step: number) => void;
   updateStep1: (data: Partial<Step1Data>) => void;
@@ -68,7 +86,11 @@ interface ProjectWizardState {
   updateRole: (index: number, data: Partial<CreateOrgRole>) => void;
   addChangeDimension: (dim: CreateChangeDimension) => void;
   removeChangeDimension: (index: number) => void;
+  updateChangeDimension: (index: number, data: Partial<CreateChangeDimension>) => void;
   loadFromTemplate: (templateId: string, data: TemplateData) => void;
+  loadForEdit: (params: LoadForEditParams) => void;
+  markClean: () => void;
+  setEditProjectId: (id: string) => void;
   resetWizard: () => void;
 }
 
@@ -87,6 +109,9 @@ const initialState = {
   roles: [] as CreateOrgRole[],
   changeDimensions: [] as CreateChangeDimension[],
   templateId: null as string | null,
+  editProjectId: null as string | null,
+  hasExistingAnalysis: false,
+  isDirty: false,
 };
 
 export const useProjectStore = create<ProjectWizardState>()((set) => ({
@@ -95,17 +120,18 @@ export const useProjectStore = create<ProjectWizardState>()((set) => ({
   setStep: (step) => set({ currentStep: step }),
 
   updateStep1: (data) =>
-    set((state) => ({ step1: { ...state.step1, ...data } })),
+    set((state) => ({ step1: { ...state.step1, ...data }, isDirty: true })),
 
   updateStep2: (data) =>
-    set((state) => ({ step2: { ...state.step2, ...data } })),
+    set((state) => ({ step2: { ...state.step2, ...data }, isDirty: true })),
 
   addRole: (role) =>
-    set((state) => ({ roles: [...state.roles, role] })),
+    set((state) => ({ roles: [...state.roles, role], isDirty: true })),
 
   removeRole: (index) =>
     set((state) => ({
       roles: state.roles.filter((_, i) => i !== index),
+      isDirty: true,
     })),
 
   updateRole: (index, data) =>
@@ -113,16 +139,27 @@ export const useProjectStore = create<ProjectWizardState>()((set) => ({
       roles: state.roles.map((role, i) =>
         i === index ? { ...role, ...data } : role
       ),
+      isDirty: true,
     })),
 
   addChangeDimension: (dim) =>
     set((state) => ({
       changeDimensions: [...state.changeDimensions, dim],
+      isDirty: true,
     })),
 
   removeChangeDimension: (index) =>
     set((state) => ({
       changeDimensions: state.changeDimensions.filter((_, i) => i !== index),
+      isDirty: true,
+    })),
+
+  updateChangeDimension: (index, data) =>
+    set((state) => ({
+      changeDimensions: state.changeDimensions.map((dim, i) =>
+        i === index ? { ...dim, ...data } : dim
+      ),
+      isDirty: true,
     })),
 
   loadFromTemplate: (templateId, data) =>
@@ -150,9 +187,26 @@ export const useProjectStore = create<ProjectWizardState>()((set) => ({
       })),
       changeDimensions: data.change_dimensions.map((d) => ({
         dimension_type: d.dimensionType as CreateChangeDimension["dimension_type"],
-        current_state: d.currentState_template,
-        future_state: d.futureState_template,
+        current_state: d.currentState_template ?? "",
+        future_state: d.futureState_template ?? "",
       })),
+    }),
+
+  markClean: () => set({ isDirty: false }),
+
+  setEditProjectId: (id) => set({ editProjectId: id }),
+
+  loadForEdit: (params) =>
+    set({
+      editProjectId: params.projectId,
+      hasExistingAnalysis: params.hasExistingAnalysis,
+      currentStep: 1,
+      step1: params.step1,
+      step2: params.step2,
+      roles: params.roles,
+      changeDimensions: params.changeDimensions,
+      templateId: null,
+      isDirty: false,
     }),
 
   resetWizard: () => set(initialState),

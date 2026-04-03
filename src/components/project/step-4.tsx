@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useCallback, useState } from "react";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { useProjectStore } from "@/stores/project-store";
@@ -22,24 +22,28 @@ const DIMENSION_CONFIG: Record<
   ],
 };
 
-const PLACEHOLDERS: Record<DimensionType, { current: string; future: string }> = {
+// ---------------------------------------------------------------------------
+// Examples (hardcoded from test project)
+// ---------------------------------------------------------------------------
+
+const EXAMPLES: Record<DimensionType, { current: string; future: string }> = {
   process: {
     current:
-      "e.g., Quarterly budgets are built in spreadsheets, routed by email, and approved verbally in leadership meetings.",
+      "Each office runs independent month-end close, AP/AR, payroll, and reporting processes. Finance teams use local spreadsheets and tools. The close takes 12 days and each office produces its own P&L using different chart of accounts.",
     future:
-      "e.g., Budgets will be built in Workday Adaptive Planning with automated routing and digital approvals.",
+      "Centralized shared services centers handle all transactional finance. Standardized month-end close reduced from 12 days to 5. Single chart of accounts across all offices. Regional finance directors shift from managing transactions to strategic analysis.",
   },
   technology: {
     current:
-      "e.g., Sales reps use a legacy CRM with manual data entry and no mobile access.",
+      "Mix of QuickBooks, Sage, and custom Access databases across offices. No unified ERP. Each office manages its own IT infrastructure with different vendor relationships. No single source of truth for financial data.",
     future:
-      "e.g., Sales will move to Salesforce with automated lead scoring, mobile app, and real-time dashboards.",
+      "SAP S/4HANA as single ERP across all offices. Concur for expenses. SuccessFactors for HR. All offices on the same system by Q3. Real-time consolidated reporting available from day one of go-live.",
   },
   structure: {
     current:
-      "e.g., Regional teams report to local GMs with independent P&L ownership.",
+      "Each office has its own finance team, HR team, and IT support reporting to the Office MD. Office MDs have full P&L accountability and direct control over all support functions. Informal influence networks are office-based.",
     future:
-      "e.g., Teams will move to a matrix structure with functional leaders and a shared services center.",
+      "Finance, HR, and IT report into functional shared services leaders. Office MDs retain P&L ownership but lose direct control over support functions. Three shared services hubs: New York, London, Singapore.",
   },
 };
 
@@ -49,11 +53,18 @@ const PLACEHOLDERS: Record<DimensionType, { current: string; future: string }> =
 
 export function Step4() {
   const changeType = useProjectStore((s) => s.step1.changeType);
+  const projectDesc = useProjectStore((s) => s.step1.description);
   const changeDimensions = useProjectStore((s) => s.changeDimensions);
   const addChangeDimension = useProjectStore((s) => s.addChangeDimension);
-  const removeChangeDimension = useProjectStore((s) => s.removeChangeDimension);
 
-  // Seed dimensions when the user arrives at this step with none yet.
+  // AI dimension suggestions
+  const [suggestions, setSuggestions] = useState<
+    { dimensionType: string; label: string; currentStateHint: string; futureStateHint: string }[]
+  >([]);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const [suggestionsLoaded, setSuggestionsLoaded] = useState(false);
+
+  // Seed dimensions when arriving with none
   useEffect(() => {
     if (changeDimensions.length > 0) return;
     DIMENSION_CONFIG[changeType].forEach((cfg) => {
@@ -65,8 +76,44 @@ export function Step4() {
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Group dimensions by type for section headers.
+  const [suggestionsError, setSuggestionsError] = useState(false);
+
+  // Fetch AI suggestions if description exists
+  useEffect(() => {
+    if (!projectDesc.trim() || suggestionsLoaded) return;
+    setSuggestionsLoaded(true);
+    setLoadingSuggestions(true);
+    setSuggestionsError(false);
+
+    fetch("/api/ai/suggest-dimensions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectDescription: projectDesc, changeType }),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error();
+        return res.json();
+      })
+      .then((data) => {
+        if (data?.suggestions) setSuggestions(data.suggestions);
+      })
+      .catch(() => {
+        setSuggestionsError(true);
+        setSuggestionsLoaded(false); // Allow retry
+      })
+      .finally(() => setLoadingSuggestions(false));
+  }, [projectDesc, changeType, suggestionsLoaded]);
+
   const sections = buildSections(changeDimensions, changeType);
+
+  function handleAddSuggestion(s: typeof suggestions[0]) {
+    addChangeDimension({
+      dimension_type: s.dimensionType as DimensionType,
+      current_state: "",
+      future_state: "",
+    });
+    setSuggestions((prev) => prev.filter((x) => x !== s));
+  }
 
   return (
     <div className="space-y-8">
@@ -75,10 +122,50 @@ export function Step4() {
           Current vs Future State
         </h2>
         <p className="mt-1 text-sm text-bone-200">
-          Describe what exists today and what will replace it.
+          Describe what exists today and what will replace it. Use the guided prompts or write your own.
         </p>
       </div>
 
+      {/* AI-suggested dimensions */}
+      {suggestions.length > 0 && (
+        <div className="rounded border border-amber-500/20 bg-amber-500/5 p-4">
+          <p className="mb-3 text-xs font-medium text-amber-500">
+            Suggested dimensions based on your project description:
+          </p>
+          <div className="space-y-2">
+            {suggestions.map((s, i) => (
+              <div key={i} className="flex items-center justify-between rounded bg-navy-800/50 px-3 py-2">
+                <div>
+                  <p className="text-sm font-medium capitalize text-bone-100">
+                    {s.dimensionType}: {s.label}
+                  </p>
+                  <p className="text-xs text-bone-200/60">{s.currentStateHint}</p>
+                </div>
+                <Button size="sm" variant="secondary" onClick={() => handleAddSuggestion(s)}>
+                  Add
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {loadingSuggestions && (
+        <p className="text-xs text-bone-200/50">Analyzing your project description...</p>
+      )}
+      {suggestionsError && !loadingSuggestions && (
+        <p className="text-xs text-bone-200/40">
+          Could not load suggestions.{" "}
+          <button
+            type="button"
+            onClick={() => { setSuggestionsLoaded(false); setSuggestionsError(false); }}
+            className="text-amber-500 hover:text-amber-600"
+          >
+            Retry
+          </button>
+        </p>
+      )}
+
+      {/* Dimension sections */}
       {sections.map((section) => (
         <div key={section.type} className="space-y-4">
           <h3 className="text-sm font-medium uppercase tracking-wider text-bone-200">
@@ -86,7 +173,7 @@ export function Step4() {
           </h3>
 
           {section.items.map((item) => (
-            <DimensionRow
+            <GuidedDimensionRow
               key={item.storeIndex}
               storeIndex={item.storeIndex}
               dimensionType={section.type}
@@ -110,7 +197,6 @@ export function Step4() {
         </div>
       ))}
 
-      {/* Let the user add a dimension type not originally seeded */}
       <AddDimensionTypeButton
         changeDimensions={changeDimensions}
         changeType={changeType}
@@ -121,10 +207,10 @@ export function Step4() {
 }
 
 // ---------------------------------------------------------------------------
-// Single dimension row: side-by-side textareas
+// Guided dimension row (replaces plain DimensionRow)
 // ---------------------------------------------------------------------------
 
-function DimensionRow({
+function GuidedDimensionRow({
   storeIndex,
   dimensionType,
   showRemove,
@@ -135,70 +221,236 @@ function DimensionRow({
 }) {
   const dim = useProjectStore((s) => s.changeDimensions[storeIndex]);
   const removeChangeDimension = useProjectStore((s) => s.removeChangeDimension);
+  const updateChangeDimension = useProjectStore((s) => s.updateChangeDimension);
 
-  // Direct update via store's set — we only have addChangeDimension and
-  // removeChangeDimension, so we update by replacing the whole array slice.
-  // Actually, we need an updateChangeDimension action. For now, use a
-  // lightweight approach: subscribe to the store and update in place.
-  const updateField = useUpdateDimension(storeIndex);
+  const [mode, setMode] = useState<"guided" | "manual">("guided");
+  const [showExample, setShowExample] = useState(false);
+
+  // Guided prompt inputs
+  const [currentQ1, setCurrentQ1] = useState("");
+  const [currentQ2, setCurrentQ2] = useState("");
+  const [currentQ3, setCurrentQ3] = useState("");
+  const [futureQ1, setFutureQ1] = useState("");
+  const [futureQ2, setFutureQ2] = useState("");
+  const [futureQ3, setFutureQ3] = useState("");
+  const [generatingCurrent, setGeneratingCurrent] = useState(false);
+  const [generatingFuture, setGeneratingFuture] = useState(false);
+
+  const updateField = useCallback(
+    (field: "current_state" | "future_state", value: string) => {
+      updateChangeDimension(storeIndex, { [field]: value });
+    },
+    [storeIndex, updateChangeDimension]
+  );
+
+  const [generateError, setGenerateError] = useState<string | null>(null);
+
+  async function generateText(
+    side: "current" | "future",
+    answers: string[]
+  ) {
+    const brief = answers.filter(Boolean).join(". ");
+    if (!brief) return;
+
+    if (side === "current") setGeneratingCurrent(true);
+    else setGeneratingFuture(true);
+    setGenerateError(null);
+
+    try {
+      const res = await fetch("/api/ai/expand-input", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          field: side === "current" ? "current_state" : "future_state",
+          briefInput: brief,
+          context: { dimensionType },
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error("Generation failed. Try again.");
+      }
+
+      const { expandedText } = await res.json();
+      updateField(
+        side === "current" ? "current_state" : "future_state",
+        expandedText
+      );
+    } catch (err) {
+      setGenerateError(err instanceof Error ? err.message : "Generation failed");
+    } finally {
+      if (side === "current") setGeneratingCurrent(false);
+      else setGeneratingFuture(false);
+    }
+  }
 
   if (!dim) return null;
 
-  const placeholders = PLACEHOLDERS[dimensionType];
+  const currentState = dim.current_state ?? "";
+  const futureState = dim.future_state ?? "";
+
+  const example = EXAMPLES[dimensionType];
+  const currentHasContent = currentState.trim() !== "";
+  const futureHasContent = futureState.trim() !== "";
 
   return (
     <div className="relative rounded border border-navy-700 bg-navy-800/50 p-4">
-      {showRemove && (
-        <button
-          type="button"
-          onClick={() => removeChangeDimension(storeIndex)}
-          className="absolute right-3 top-3 rounded p-1 text-bone-200/40 hover:bg-navy-700 hover:text-red-500"
-          aria-label="Remove dimension"
-        >
-          <XIcon className="h-3.5 w-3.5" />
-        </button>
+      {/* Header row */}
+      <div className="mb-3 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setMode(mode === "guided" ? "manual" : "guided")}
+            className="text-xs text-bone-200/60 hover:text-amber-500"
+          >
+            {mode === "guided" ? "Write my own" : "Use guided prompts"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowExample(!showExample)}
+            className="text-xs text-bone-200/60 hover:text-amber-500"
+          >
+            {showExample ? "Hide example" : "See example"}
+          </button>
+        </div>
+        {showRemove && (
+          <button
+            type="button"
+            onClick={() => removeChangeDimension(storeIndex)}
+            className="rounded p-1 text-bone-200/40 hover:bg-navy-700 hover:text-red-500"
+            aria-label="Remove dimension"
+          >
+            <XIcon className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+
+      {/* Example panel */}
+      {showExample && (
+        <div className="mb-4 rounded bg-navy-800/80 p-3">
+          <p className="mb-2 text-xs font-medium text-bone-200/50">Example</p>
+          <div className="grid grid-cols-2 gap-3 text-xs text-bone-200/70">
+            <div>
+              <p className="mb-1 font-medium text-bone-200/50">Current state</p>
+              <p className="leading-relaxed">{example.current}</p>
+            </div>
+            <div>
+              <p className="mb-1 font-medium text-bone-200/50">Future state</p>
+              <p className="leading-relaxed">{example.future}</p>
+            </div>
+          </div>
+        </div>
       )}
 
-      <div className="grid grid-cols-2 gap-4">
-        <Textarea
-          label="Current state"
-          placeholder={placeholders.current}
-          rows={4}
-          value={dim.current_state}
-          onChange={(e) => updateField({ current_state: e.target.value })}
-        />
-        <Textarea
-          label="Future state"
-          placeholder={placeholders.future}
-          rows={4}
-          value={dim.future_state}
-          onChange={(e) => updateField({ future_state: e.target.value })}
-        />
-      </div>
+      {mode === "guided" ? (
+        /* Guided mode */
+        <div className="grid grid-cols-2 gap-4">
+          {/* Current state guided */}
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-bone-200">Current state</p>
+            <input
+              placeholder="What systems/tools are in use today?"
+              value={currentQ1}
+              onChange={(e) => setCurrentQ1(e.target.value)}
+              className="block w-full rounded border border-navy-700 bg-navy-800 px-2.5 py-1.5 text-xs text-bone-50 placeholder:text-bone-200/30 focus:border-amber-500 focus:outline-none"
+            />
+            <input
+              placeholder="What are the main pain points?"
+              value={currentQ2}
+              onChange={(e) => setCurrentQ2(e.target.value)}
+              className="block w-full rounded border border-navy-700 bg-navy-800 px-2.5 py-1.5 text-xs text-bone-50 placeholder:text-bone-200/30 focus:border-amber-500 focus:outline-none"
+            />
+            <input
+              placeholder="How many variations exist across teams?"
+              value={currentQ3}
+              onChange={(e) => setCurrentQ3(e.target.value)}
+              className="block w-full rounded border border-navy-700 bg-navy-800 px-2.5 py-1.5 text-xs text-bone-50 placeholder:text-bone-200/30 focus:border-amber-500 focus:outline-none"
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => generateText("current", [currentQ1, currentQ2, currentQ3])}
+              disabled={generatingCurrent || (!currentQ1 && !currentQ2 && !currentQ3)}
+            >
+              {generatingCurrent ? "Generating..." : "Generate description"}
+            </Button>
+            {currentHasContent && (
+              <Textarea
+                rows={3}
+                value={currentState}
+                onChange={(e) => updateField("current_state", e.target.value)}
+                className="mt-1"
+              />
+            )}
+          </div>
+
+          {/* Future state guided */}
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-bone-200">Future state</p>
+            <input
+              placeholder="What's the target system/process?"
+              value={futureQ1}
+              onChange={(e) => setFutureQ1(e.target.value)}
+              className="block w-full rounded border border-navy-700 bg-navy-800 px-2.5 py-1.5 text-xs text-bone-50 placeholder:text-bone-200/30 focus:border-amber-500 focus:outline-none"
+            />
+            <input
+              placeholder="What's the main improvement?"
+              value={futureQ2}
+              onChange={(e) => setFutureQ2(e.target.value)}
+              className="block w-full rounded border border-navy-700 bg-navy-800 px-2.5 py-1.5 text-xs text-bone-50 placeholder:text-bone-200/30 focus:border-amber-500 focus:outline-none"
+            />
+            <input
+              placeholder="What's the expected timeline?"
+              value={futureQ3}
+              onChange={(e) => setFutureQ3(e.target.value)}
+              className="block w-full rounded border border-navy-700 bg-navy-800 px-2.5 py-1.5 text-xs text-bone-50 placeholder:text-bone-200/30 focus:border-amber-500 focus:outline-none"
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => generateText("future", [futureQ1, futureQ2, futureQ3])}
+              disabled={generatingFuture || (!futureQ1 && !futureQ2 && !futureQ3)}
+            >
+              {generatingFuture ? "Generating..." : "Generate description"}
+            </Button>
+            {futureHasContent && (
+              <Textarea
+                rows={3}
+                value={futureState}
+                onChange={(e) => updateField("future_state", e.target.value)}
+                className="mt-1"
+              />
+            )}
+          </div>
+          {generateError && (
+            <p className="col-span-2 mt-1 text-xs text-red-500">{generateError}</p>
+          )}
+        </div>
+      ) : (
+        /* Manual mode — plain textareas */
+        <div className="grid grid-cols-2 gap-4">
+          <Textarea
+            label="Current state"
+            placeholder={EXAMPLES[dimensionType].current.slice(0, 80) + "..."}
+            rows={4}
+            value={currentState}
+            onChange={(e) => updateField("current_state", e.target.value)}
+          />
+          <Textarea
+            label="Future state"
+            placeholder={EXAMPLES[dimensionType].future.slice(0, 80) + "..."}
+            rows={4}
+            value={futureState}
+            onChange={(e) => updateField("future_state", e.target.value)}
+          />
+        </div>
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Hook: update a single changeDimension by index
-// ---------------------------------------------------------------------------
-
-function useUpdateDimension(index: number) {
-  return useProjectStore((s) => {
-    // Return a stable callback that mutates the specific dimension.
-    // We reconstruct the array with the updated item via set().
-    return (patch: Partial<CreateChangeDimension>) => {
-      useProjectStore.setState((state) => ({
-        changeDimensions: state.changeDimensions.map((dim, i) =>
-          i === index ? { ...dim, ...patch } : dim
-        ),
-      }));
-    };
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Button to add a dimension type that wasn't in the initial seed
+// Add dimension type button (unchanged)
 // ---------------------------------------------------------------------------
 
 function AddDimensionTypeButton({
@@ -210,7 +462,6 @@ function AddDimensionTypeButton({
   changeType: ChangeType;
   onAdd: (dim: CreateChangeDimension) => void;
 }) {
-  // If the user already picked "mixed", all three types were seeded.
   if (changeType === "mixed") return null;
 
   const existingTypes = new Set(changeDimensions.map((d) => d.dimension_type));
@@ -273,6 +524,7 @@ function buildSections(
 
   const grouped = new Map<DimensionType, { storeIndex: number }[]>();
   dims.forEach((dim, i) => {
+    if (!dim.dimension_type) return;
     const list = grouped.get(dim.dimension_type) ?? [];
     list.push({ storeIndex: i });
     grouped.set(dim.dimension_type, list);

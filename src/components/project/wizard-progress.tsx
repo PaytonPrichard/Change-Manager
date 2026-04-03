@@ -1,38 +1,52 @@
+import type { StepStatus } from "@/lib/utils/completeness";
+
 const steps = [
-  { number: 1, label: "What's changing" },
-  { number: 2, label: "Why" },
-  { number: 3, label: "Who's affected" },
-  { number: 4, label: "Current vs Future" },
-  { number: 5, label: "Review" },
+  { number: 1, label: "What's changing", key: "step1" as const },
+  { number: 2, label: "Why", key: "step2" as const },
+  { number: 3, label: "Who's affected", key: "step3" as const },
+  { number: 4, label: "Current vs Future", key: "step4" as const },
+  { number: 5, label: "Review", key: null },
 ];
 
 interface WizardProgressProps {
   currentStep: number;
+  stepStatuses?: Record<string, StepStatus>;
 }
 
-export function WizardProgress({ currentStep }: WizardProgressProps) {
+export function WizardProgress({ currentStep, stepStatuses }: WizardProgressProps) {
   return (
     <nav className="mb-10">
       <ol className="flex items-center gap-2">
         {steps.map((step, index) => {
-          const isCompleted = step.number < currentStep;
           const isCurrent = step.number === currentStep;
           const isLast = index === steps.length - 1;
+
+          // Determine step state from completeness data
+          let state: "complete" | "partial" | "empty" = "empty";
+          if (step.key && stepStatuses?.[step.key]) {
+            const status = stepStatuses[step.key];
+            if (status.complete) state = "complete";
+            else if (status.hasData) state = "partial";
+          }
+          // Step 5 (review) is always "empty" state visually
+          if (step.number === 5) state = "empty";
 
           return (
             <li key={step.number} className="flex items-center gap-2">
               <div className="flex items-center gap-2.5">
                 {/* Step circle */}
                 <div
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-medium ${
-                    isCompleted
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-medium transition-colors ${
+                    isCurrent ? "ring-2 ring-amber-500 ring-offset-2 ring-offset-navy-900 " : ""
+                  }${
+                    state === "complete"
                       ? "bg-green-500 text-navy-950"
-                      : isCurrent
-                        ? "bg-amber-500 text-navy-950"
+                      : state === "partial"
+                        ? "border-2 border-amber-500 bg-transparent text-amber-500"
                         : "bg-navy-700 text-bone-200"
                   }`}
                 >
-                  {isCompleted ? (
+                  {state === "complete" ? (
                     <CheckIcon className="h-3.5 w-3.5" />
                   ) : (
                     step.number
@@ -44,9 +58,11 @@ export function WizardProgress({ currentStep }: WizardProgressProps) {
                   className={`hidden text-sm sm:inline ${
                     isCurrent
                       ? "font-medium text-bone-50"
-                      : isCompleted
+                      : state === "complete"
                         ? "text-bone-200"
-                        : "text-bone-200/50"
+                        : state === "partial"
+                          ? "text-bone-200"
+                          : "text-bone-200/50"
                   }`}
                 >
                   {step.label}
@@ -57,7 +73,7 @@ export function WizardProgress({ currentStep }: WizardProgressProps) {
               {!isLast && (
                 <div
                   className={`h-px w-6 lg:w-10 ${
-                    isCompleted ? "bg-green-500" : "bg-navy-700"
+                    state === "complete" ? "bg-green-500" : "bg-navy-700"
                   }`}
                 />
               )}

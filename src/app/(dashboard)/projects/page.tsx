@@ -14,17 +14,20 @@ export default async function DashboardPage() {
     return <p className="text-sm text-bone-200">Sign in to view projects.</p>;
   }
 
-  // Fetch projects
+  // Fetch projects with description and rationale for completeness checks
   const { data: projects } = await supabase
     .from("projects")
-    .select("id, name, change_type, status, timeline_start, timeline_end, updated_at")
+    .select(
+      "id, name, description, strategic_rationale, change_type, status, timeline_start, timeline_end, updated_at"
+    )
     .order("updated_at", { ascending: false });
 
   const projectIds = (projects ?? []).map((p) => p.id);
 
-  // Batch-fetch role and impact counts
+  // Batch-fetch role counts, dimension counts, impact counts, and latest analysis time
   let roleCounts: Record<string, { count: number; headcount: number }> = {};
-  let impactCounts: Record<string, number> = {};
+  let dimensionCounts: Record<string, number> = {};
+  let impactData: Record<string, { count: number; latestAt: string | null }> = {};
 
   if (projectIds.length > 0) {
     const { data: roles } = await supabase
@@ -39,20 +42,64 @@ export default async function DashboardPage() {
       roleCounts[pid].headcount += role.headcount ?? 0;
     }
 
+    const { data: dims } = await supabase
+      .from("change_dimensions")
+      .select("project_id, current_state, future_state")
+      .in("project_id", projectIds);
+
+    for (const dim of dims ?? []) {
+      const pid = dim.project_id as string;
+      // Only count dimensions that have both current and future state
+      if ((dim.current_state ?? "").trim() && (dim.future_state ?? "").trim()) {
+        dimensionCounts[pid] = (dimensionCounts[pid] ?? 0) + 1;
+      }
+    }
+
     const { data: impacts } = await supabase
       .from("persona_impacts")
-      .select("project_id")
-      .in("project_id", projectIds);
+      .select("project_id, created_at")
+      .in("project_id", projectIds)
+      .order("created_at", { ascending: false });
 
     for (const imp of impacts ?? []) {
       const pid = imp.project_id as string;
-      impactCounts[pid] = (impactCounts[pid] ?? 0) + 1;
+      if (!impactData[pid]) {
+        impactData[pid] = { count: 0, latestAt: imp.created_at };
+      }
+      impactData[pid].count++;
     }
   }
 
-  // Assemble list items for the client component
+  // Assemble list items
   const items: ProjectListItem[] = (projects ?? []).map((p) => {
     const rc = roleCounts[p.id];
+    const dimCount = dimensionCounts[p.id] ?? 0;
+    const impact = impactData[p.id];
+    const hasName = !!(p.name ?? "").trim();
+    const hasDescription = !!(p.description ?? "").trim();
+    const hasRationale = !!(p.strategic_rationale ?? "").trim();
+    const hasStartDate = !!p.timeline_start;
+    const hasEndDate = !!p.timeline_end;
+    const hasRoles = (rc?.count ?? 0) > 0;
+    const hasDimensions = dimCount > 0;
+
+    const step1Complete = hasName && hasDescription;
+    const step2Complete = hasRationale && hasStartDate && hasEndDate;
+    const step3Complete = hasRoles;
+    const step4Complete = hasDimensions;
+    const stepsComplete = [step1Complete, step2Complete, step3Complete, step4Complete].filter(Boolean).length;
+    const analysisReady = step3Complete && step4Complete;
+
+    // Determine analysis freshness
+    let analysisStatus: "none" | "current" | "outdated" = "none";
+    if (impact && impact.count > 0) {
+      if (impact.latestAt && p.updated_at && p.updated_at > impact.latestAt) {
+        analysisStatus = "outdated";
+      } else {
+        analysisStatus = "current";
+      }
+    }
+
     return {
       id: p.id,
       name: p.name,
@@ -63,13 +110,15 @@ export default async function DashboardPage() {
       updated_at: p.updated_at,
       roleCount: rc?.count ?? 0,
       headcount: rc?.headcount ?? 0,
-      impactCount: impactCounts[p.id] ?? 0,
+      impactCount: impact?.count ?? 0,
+      stepsComplete,
+      analysisReady,
+      analysisStatus,
     };
   });
 
   return (
     <div>
-      {/* Header */}
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-semibold tracking-tight text-bone-50">
           Projects

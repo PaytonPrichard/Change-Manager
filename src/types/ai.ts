@@ -199,3 +199,30 @@ export interface CommsGenerationResponse {
   suggested_delivery_method: string;
   _dateValidation?: DateValidationResult;
 }
+
+// --- Step 5: Playbook Generation ---
+
+export interface PlaybookPhaseOutput {
+  phase_type: "pre_change" | "transition" | "post_go_live";
+  name: string;
+  description: string;
+  start_date: string | null;
+  end_date: string | null;
+}
+
+export interface PlaybookActionOutput {
+  phase_type: "pre_change" | "transition" | "post_go_live";
+  action_type: "communication" | "training" | "engagement" | "manager_action" | "milestone_check";
+  title: string;
+  description: string;
+  target_audience: string;
+  owner: string;
+  due_date: string | null;
+  priority: "critical" | "important" | "nice_to_have";
+  linked_existing_comm_id: string | null;
+}
+
+export interface PlaybookGenerationResponse {
+  phases: PlaybookPhaseOutput[];
+  actions: PlaybookActionOutput[];
+}

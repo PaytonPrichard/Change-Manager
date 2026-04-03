@@ -120,11 +120,12 @@ export const exportSchema = z.object({
 
 export const createProjectSchema = z.object({
   name: z.string().min(1, "Project name is required"),
-  description: z.string().min(1, "Description is required"),
+  description: z.string().default(""),
   change_type: changeTypeSchema,
-  strategic_rationale: z.string().min(1, "Strategic rationale is required"),
-  timeline_start: z.string(),
-  timeline_end: z.string(),
+  strategic_rationale: z.string().default(""),
+  timeline_start: z.string().default(""),
+  timeline_end: z.string().default(""),
+  status: projectStatusSchema.default("draft"),
 });
 
 export const createOrgRoleSchema = z.object({
@@ -139,8 +140,8 @@ export const createOrgRoleSchema = z.object({
 
 export const createChangeDimensionSchema = z.object({
   dimension_type: dimensionTypeSchema,
-  current_state: z.string().min(1, "Current state is required"),
-  future_state: z.string().min(1, "Future state is required"),
+  current_state: z.string().default(""),
+  future_state: z.string().default(""),
   affected_role_ids: z.array(z.string().uuid()).default([]),
 });
 
@@ -148,10 +149,72 @@ export const createChangeDimensionSchema = z.object({
 
 export const createProjectPayloadSchema = z.object({
   project: createProjectSchema,
-  roles: z.array(createOrgRoleSchema).min(1, "At least one role is required"),
-  changeDimensions: z
-    .array(createChangeDimensionSchema)
-    .min(1, "At least one change dimension is required"),
+  roles: z.array(createOrgRoleSchema).default([]),
+  changeDimensions: z.array(createChangeDimensionSchema).default([]),
+});
+
+// --- Playbook schemas ---
+
+export const phaseTypeSchema = z.enum(["pre_change", "transition", "post_go_live"]);
+export const phaseStatusSchema = z.enum(["upcoming", "active", "completed"]);
+export const actionTypeSchema = z.enum(["communication", "training", "engagement", "manager_action", "milestone_check"]);
+export const actionPrioritySchema = z.enum(["critical", "important", "nice_to_have"]);
+
+export const playbookPhaseSchema = z.object({
+  id: z.string().uuid(),
+  project_id: z.string().uuid(),
+  phase_type: phaseTypeSchema,
+  name: z.string().min(1),
+  description: z.string().default(""),
+  start_date: z.string().nullable(),
+  end_date: z.string().nullable(),
+  status: phaseStatusSchema,
+  sort_order: z.number().int(),
+  created_at: z.string(),
+});
+
+export const playbookActionSchema = z.object({
+  id: z.string().uuid(),
+  phase_id: z.string().uuid(),
+  project_id: z.string().uuid(),
+  action_type: actionTypeSchema,
+  title: z.string().min(1),
+  description: z.string().default(""),
+  target_audience: z.string().default(""),
+  target_role_ids: z.array(z.string().uuid()).default([]),
+  owner: z.string().default(""),
+  due_date: z.string().nullable(),
+  completed: z.boolean(),
+  completed_at: z.string().nullable(),
+  linked_communication_id: z.string().uuid().nullable(),
+  linked_impact_id: z.string().uuid().nullable(),
+  priority: actionPrioritySchema,
+  ai_generated: z.boolean(),
+  created_at: z.string(),
+});
+
+export const createPlaybookPhaseSchema = z.object({
+  phase_type: phaseTypeSchema,
+  name: z.string().min(1, "Phase name is required"),
+  description: z.string().default(""),
+  start_date: z.string().nullable().default(null),
+  end_date: z.string().nullable().default(null),
+  status: phaseStatusSchema.default("upcoming"),
+  sort_order: z.number().int().default(0),
+});
+
+export const createPlaybookActionSchema = z.object({
+  phase_id: z.string().uuid(),
+  action_type: actionTypeSchema,
+  title: z.string().min(1, "Action title is required"),
+  description: z.string().default(""),
+  target_audience: z.string().default(""),
+  target_role_ids: z.array(z.string().uuid()).default([]),
+  owner: z.string().default(""),
+  due_date: z.string().nullable().default(null),
+  priority: actionPrioritySchema.default("important"),
+  linked_communication_id: z.string().uuid().nullable().default(null),
+  linked_impact_id: z.string().uuid().nullable().default(null),
 });
 
 // --- AI response validation schemas ---
@@ -297,4 +360,31 @@ export const commsGenerationResponseSchema = z.object({
   key_points: z.array(z.string()).default([]),
   call_to_action: z.string().default(""),
   suggested_delivery_method: z.string().default(""),
+});
+
+// --- Playbook AI response schema ---
+
+export const playbookPhaseOutputSchema = z.object({
+  phase_type: phaseTypeSchema,
+  name: z.string(),
+  description: z.string().default(""),
+  start_date: z.string().nullable().default(null),
+  end_date: z.string().nullable().default(null),
+});
+
+export const playbookActionOutputSchema = z.object({
+  phase_type: phaseTypeSchema,
+  action_type: actionTypeSchema,
+  title: z.string(),
+  description: z.string().default(""),
+  target_audience: z.string().default("All employees"),
+  owner: z.string().default("Change Lead"),
+  due_date: z.string().nullable().default(null),
+  priority: actionPrioritySchema.default("important"),
+  linked_existing_comm_id: z.string().uuid().nullable().default(null),
+});
+
+export const playbookGenerationResponseSchema = z.object({
+  phases: z.array(playbookPhaseOutputSchema),
+  actions: z.array(playbookActionOutputSchema),
 });

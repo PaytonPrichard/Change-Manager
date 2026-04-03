@@ -1,5 +1,5 @@
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { ExpandableTextarea } from "@/components/ui/expandable-textarea";
 import { useProjectStore } from "@/stores/project-store";
 import type { ChangeType } from "@/types";
 
@@ -83,14 +83,16 @@ export function Step1() {
         </div>
       </div>
 
-      <Textarea
+      <ExpandableTextarea
         id="project-description"
         label="Description"
-        placeholder="Describe the transformation in 2-3 sentences. What is the organization moving from and moving to?"
-        rows={4}
+        placeholder="e.g., Moving from 12 independent offices to 3 shared services centers with a single ERP"
         value={step1.description}
-        onChange={(e) => updateStep1({ description: e.target.value })}
-        required
+        onChange={(value) => updateStep1({ description: value })}
+        expandField="description"
+        expandContext={{ changeType: step1.changeType }}
+        rows={3}
+        hint="Describe the change in a sentence or two. Be as brief as you want — Shift will expand it."
       />
     </div>
   );

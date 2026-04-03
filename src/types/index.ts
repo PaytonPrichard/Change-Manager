@@ -99,6 +99,46 @@ export interface Export {
   created_at: string;
 }
 
+// --- Playbook types ---
+
+export type PhaseType = "pre_change" | "transition" | "post_go_live";
+export type PhaseStatus = "upcoming" | "active" | "completed";
+export type ActionType = "communication" | "training" | "engagement" | "manager_action" | "milestone_check";
+export type ActionPriority = "critical" | "important" | "nice_to_have";
+
+export interface PlaybookPhase {
+  id: string;
+  project_id: string;
+  phase_type: PhaseType;
+  name: string;
+  description: string;
+  start_date: string | null;
+  end_date: string | null;
+  status: PhaseStatus;
+  sort_order: number;
+  created_at: string;
+}
+
+export interface PlaybookAction {
+  id: string;
+  phase_id: string;
+  project_id: string;
+  action_type: ActionType;
+  title: string;
+  description: string;
+  target_audience: string;
+  target_role_ids: string[];
+  owner: string;
+  due_date: string | null;
+  completed: boolean;
+  completed_at: string | null;
+  linked_communication_id: string | null;
+  linked_impact_id: string | null;
+  priority: ActionPriority;
+  ai_generated: boolean;
+  created_at: string;
+}
+
 // --- Form-level types (no id, project_id, created_at) ---
 
 export type CreateOrgRole = Omit<OrgRole, "id" | "project_id" | "created_at">;

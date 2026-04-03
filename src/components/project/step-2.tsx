@@ -1,9 +1,9 @@
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { ExpandableTextarea } from "@/components/ui/expandable-textarea";
 import { useProjectStore } from "@/stores/project-store";
 
 export function Step2() {
-  const { step2, updateStep2 } = useProjectStore();
+  const { step1, step2, updateStep2 } = useProjectStore();
 
   const dateError = getDateError(step2.timelineStart, step2.timelineEnd);
 
@@ -18,14 +18,16 @@ export function Step2() {
         </p>
       </div>
 
-      <Textarea
+      <ExpandableTextarea
         id="strategic-rationale"
         label="Strategic rationale"
-        placeholder="What's the business case? What happens if the organization doesn't change?"
-        rows={5}
+        placeholder="e.g., 15-20% higher costs than competitors, can't report consolidated financials"
         value={step2.strategicRationale}
-        onChange={(e) => updateStep2({ strategicRationale: e.target.value })}
-        required
+        onChange={(value) => updateStep2({ strategicRationale: value })}
+        expandField="rationale"
+        expandContext={{ projectDescription: step1.description }}
+        rows={3}
+        hint="Summarize the business case briefly. Shift will expand it into a full rationale."
       />
 
       <div className="grid grid-cols-2 gap-4">
@@ -58,7 +60,6 @@ function getDateError(start: string, end: string): string | null {
   return null;
 }
 
-/** Check if step 2 data is valid enough to proceed. */
 export function isStep2Valid(
   strategicRationale: string,
   timelineStart: string,

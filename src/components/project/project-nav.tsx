@@ -12,6 +12,7 @@ const tabs = [
   { label: "Overview", path: "" },
   { label: "Impacts", path: "/impacts" },
   { label: "Communications", path: "/comms" },
+  { label: "Playbook", path: "/playbook" },
   { label: "Settings", path: "/settings" },
 ];
 
